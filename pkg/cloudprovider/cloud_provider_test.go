@@ -401,10 +401,15 @@ var _ = Describe("CloudProvider Integration Tests", func() {
 			},
 		}
 
-		resultNodeClaim, err := cloudProvider.Create(ctx, nodeClaimPtr)
+		// New warms up in the background, and Create is refused until that has finished.
+		var resultNodeClaim *v1.NodeClaim
+		Eventually(func() error {
+			var err error
+			resultNodeClaim, err = cloudProvider.Create(ctx, nodeClaimPtr)
+			return err
+		}).Should(Succeed())
 		nodeClassPtr = ExpectExists(ctx, k8sClient, nodeClassPtr)
 
-		Expect(err).ToNot(HaveOccurred())
 		Expect(resultNodeClaim.Annotations[v1beta1.NodeClassHash]).To(Equal(utils.HashNodeClassSpec(nodeClassPtr)))
 	})
 
