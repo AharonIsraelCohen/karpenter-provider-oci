@@ -27,10 +27,15 @@ import (
 	"sigs.k8s.io/karpenter/pkg/scheduling"
 )
 
+// ErrNoProposalLeft is returned by PlaceInstance when it launches nothing because every placement
+// is expected to have no host capacity, given the earlier failures in the LaunchState.
+var ErrNoProposalLeft = errors.New("no host capacity expected in any placement")
+
 type Provider interface {
 	PlaceInstance(ctx context.Context,
 		claim *corev1.NodeClaim, nodeClass *ociv1beta1.OCINodeClass,
 		instanceType *instancetype.OciInstanceType,
+		launchState *LaunchState,
 		placeFunc func(*Proposal) error) error
 	InstanceFound(nodePool string, instance *ocicore.Instance)
 	InstanceForget(nodePool string, instanceId string)
@@ -82,6 +87,7 @@ func (p *DefaultProvider) findAdSummaryForNodePool(nodePool string) *adFdSummary
 func (p *DefaultProvider) PlaceInstance(ctx context.Context,
 	claim *corev1.NodeClaim, nodeClass *ociv1beta1.OCINodeClass,
 	instanceType *instancetype.OciInstanceType,
+	launchState *LaunchState,
 	placeFunc func(*Proposal) error) error {
 	eligibleOfferings := instanceType.Offerings.Available().Compatible(
 		scheduling.NewNodeSelectorRequirementsWithMinValues(claim.Spec.Requirements...))
@@ -128,6 +134,21 @@ func (p *DefaultProvider) PlaceInstance(ctx context.Context,
 		return placementDecorateFunc(proposal)
 	})
 
+	// Offerings which differ only by capacity type make the same proposal, and the launch picks the
+	// capacity type by itself, so each placement is attempted once.
+	proposals = lo.UniqBy(proposals, func(pr Proposal) launchScope {
+		return scopeOf(instanceType.Shape, &pr, "")
+	})
+
+	if len(proposals) > 0 {
+		proposals = lo.Reject(proposals, func(pr Proposal, _ int) bool {
+			return launchState.expectsNoCapacity(instanceType, &pr)
+		})
+		if len(proposals) == 0 {
+			return ErrNoProposalLeft
+		}
+	}
+
 	nodePool := claim.Labels[corev1.NodePoolLabelKey]
 
 	// this is a loop to dynamically sort proposals everytime before placing instance.
@@ -148,7 +169,8 @@ func (p *DefaultProvider) PlaceInstance(ctx context.Context,
 		}()
 
 		if err != nil {
-			if len(proposals) > 1 {
+			launchState.recordFailure(instanceType, pr, err)
+			if len(proposals) > 1 && !launchState.Exhausted() {
 				// drop last proposal and try next
 				proposals = proposals[1:]
 				continue

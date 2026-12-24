@@ -208,6 +208,49 @@ spec:
                 description: DefinedTags is customer-owned namespace key/value labels
                   passed into the compute instance.
                 type: object
+              flexSizes:
+                description: |-
+                  FlexSizes generates the sizes of flexible shapes, either from a built-in list or from lists of
+                  vCPU counts and memory ratios, so that Karpenter can pick the size which fits the pods.
+                  It cannot be combined with shapeConfigs and, when set, replaces the global shape configs.
+                  Sizes are only offered on Kubernetes 1.31 or later.
+                properties:
+                  memoryPerVcpuGbs:
+                    description: MemoryPerVcpuGbs lists the amounts of memory, in
+                      GB per vCPU, to offer for each vCPU count.
+                    items:
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  mode:
+                    description: Mode "Auto" offers 2, 4, 8, 16, 32, 48 and 64 vCPUs,
+                      each with 2, 4 and 8 GB of memory per vCPU.
+                    enum:
+                    - Auto
+                    type: string
+                  vcpus:
+                    description: VCPUs lists the vCPU counts to offer. An x86 OCPU
+                      is two vCPUs, an Ampere A1 OCPU is one.
+                    items:
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+                x-kubernetes-validations:
+                - message: must specify either mode, or both vcpus and memoryPerVcpuGbs
+                  rule: 'has(self.mode) ? (!has(self.vcpus) && !has(self.memoryPerVcpuGbs))
+                    : (has(self.vcpus) && has(self.memoryPerVcpuGbs))'
+                - message: vcpus and memoryPerVcpuGbs may produce at most 64 sizes
+                  rule: '!has(self.vcpus) || !has(self.memoryPerVcpuGbs) || self.vcpus.size()
+                    * self.memoryPerVcpuGbs.size() <= 64'
               freeformTags:
                 additionalProperties:
                   type: string
@@ -890,6 +933,9 @@ spec:
             - message: nodeCompartmentId is immutable after creation
               rule: has(self.nodeCompartmentId) == has(oldSelf.nodeCompartmentId)
                 && (!has(self.nodeCompartmentId) || self.nodeCompartmentId == oldSelf.nodeCompartmentId)
+            - message: At most one of shapeConfigs or flexSizes may be set
+              rule: '!has(self.flexSizes) || !has(self.shapeConfigs) || self.shapeConfigs.size()
+                == 0'
           status:
             description: Status defines the observed state of the node class.
             properties:

@@ -61,6 +61,7 @@ func main() {
 		op.InstanceTypeStore,
 		ociOptions.RepairPolicies,
 		ociOptions.EnableUnavailableOfferingsOnServiceLimitExceeded,
+		ociOptions.MaxLaunchAttemptsPerNodeClaim,
 		op.Elected(),
 	)
 

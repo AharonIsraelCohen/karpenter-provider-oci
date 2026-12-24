@@ -49,6 +49,7 @@ type Options struct {
 	UnavailableOfferingsTTLSeconds                   int
 	DiscoveredNodeCapacityTTLHours                   int
 	EnableUnavailableOfferingsOnServiceLimitExceeded bool
+	MaxLaunchAttemptsPerNodeClaim                    int
 	DisableRateLimiter                               bool
 	RateLimitQPSRead                                 float64
 	RateLimitBurstRead                               int
@@ -60,6 +61,9 @@ type Options struct {
 	setFlags                                         map[string]bool
 	parsed                                           bool
 }
+
+// DefaultMaxLaunchAttemptsPerNodeClaim is the default limit of failed launch calls in one Create call.
+const DefaultMaxLaunchAttemptsPerNodeClaim = 5
 
 // maxDiscoveredNodeCapacityTTLHours is the largest value that survives conversion to a time.Duration.
 const maxDiscoveredNodeCapacityTTLHours = int(math.MaxInt64 / int64(time.Hour))
@@ -144,6 +148,10 @@ Example in a JSON format:
 	fs.BoolVar(&o.EnableUnavailableOfferingsOnServiceLimitExceeded,
 		"enable-unavailable-offerings-on-service-limit-exceeded", false,
 		"Mark offerings unavailable when OCI service limits are exceeded")
+	fs.IntVar(&o.MaxLaunchAttemptsPerNodeClaim, "max-launch-attempts-per-nodeclaim",
+		DefaultMaxLaunchAttemptsPerNodeClaim,
+		"The number of failed launch calls after which Karpenter stops one attempt to launch a NodeClaim. "+
+			"A retried NodeClaim starts a new count. Set to 0 for no limit")
 	fs.BoolVar(&o.DisableRateLimiter, "disable-rate-limiter", true,
 		"Disable the OCI client-side rate limiter")
 	fs.Float64Var(&o.RateLimitQPSRead, "rate-limit-qps-read", 0,
@@ -266,6 +274,9 @@ func (o *Options) Validate() error {
 	}
 	if o.UnavailableOfferingsTTLSeconds < 0 {
 		return errors.New("unavailable-offerings-ttl-seconds must be zero (to disable) or a positive integer")
+	}
+	if o.MaxLaunchAttemptsPerNodeClaim < 0 {
+		return errors.New("max-launch-attempts-per-nodeclaim must be zero (no limit) or a positive integer")
 	}
 	// The upper bound matters as much as the lower one: the value is multiplied by time.Hour, and
 	// anything past this overflows int64 nanoseconds. 2^51 hours, for instance, wraps to exactly

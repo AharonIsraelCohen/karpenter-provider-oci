@@ -246,6 +246,13 @@ The default is `{}`, which applies no scheduler configuration overrides. Karpent
 
 This setting configures Karpenter's scheduling simulation; it does not change OKE's scheduler configuration. The chart's top-level `topologySpreadConstraints` setting separately controls placement of the KPO controller pods.
 
+### What happens when OCI is out of host capacity?
+
+KPO tries the compatible instance types from the cheapest up, in each suitable availability domain. Two limits keep a shortage from turning into a long series of launch calls. They apply to all node classes.
+
+- After a size finds no host capacity, KPO does not try a size of the same shape with at least as many OCPUs and at least as much memory in the same availability domain, with the same capacity type and placement restrictions. The unavailable-offerings cache remembers this for later NodeClaims until `settings.unavailableOfferingsTTLSeconds` expires (180 seconds by default).
+- One attempt to launch a NodeClaim makes at most `settings.maxLaunchAttemptsPerNodeClaim` failed launch calls (5 by default, 0 for no limit). When a capacity shortage was among the failures, Karpenter replaces the NodeClaim and the next one tries what is left. After other errors Karpenter retries the same NodeClaim, and the count starts again.
+
 ### How can Karpenter fall back when an OCI service limit or compartment quota is exceeded?
 
 By default, an OCI `LimitExceeded` or `QuotaExceeded` launch failure is returned immediately. To have Karpenter temporarily treat the failed offering as unavailable and try another compatible offering or NodePool, enable the Helm setting:
@@ -273,7 +280,7 @@ oci ce node-pool-options get --region "${REGION}" --node-pool-option-id "${CLUST
 ```
 
 ### Flexible shape node pool isn’t provisioning. Error: “skipping, nodepool requirements filtered out all instance types.” How do I fix this?
-Set a valid `shapeConfigs` in your `OCINodeClass` for flexible shapes (and/or define global defaults via Helm values).
+Set `shapeConfigs` or [`flexSizes`](ocinodeclass.md#generated-flexible-shape-sizes) in your `OCINodeClass` for flexible shapes (and/or define global `shapeConfigs` defaults via Helm values).
 - **OCINodeClass**
     ```yaml
     apiVersion: oci.oraclecloud.com/v1beta1
@@ -296,6 +303,8 @@ Set a valid `shapeConfigs` in your `OCINodeClass` for flexible shapes (and/or de
            - ocpus: 2
              memoryInGbs: 16
   ```
+
+With `flexSizes`, also check that the cluster runs Kubernetes 1.31 or later, and that the `instance-cpu` and `instance-memory` requirements of the `NodePool` allow at least one generated size.
 
 If you’re using a Capacity Reservation and facing this issue, confirm your `shapeConfigs` (or `flexibleShapeConfigs` for global config) matches the reservation exactly—`ocpus`, `memoryInGbs`, and `baselineOcpuUtilization`.
 

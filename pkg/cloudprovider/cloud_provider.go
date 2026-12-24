@@ -63,7 +63,9 @@ type CloudProvider struct {
 	npnProvider                 npn.Provider
 	repairPolicies              []cloudprovider.RepairPolicy
 	enableServiceLimitFallback  bool
-	initialized                 bool
+	// maxLaunchAttemptsPerNodeClaim limits the failed launch calls of one Create, 0 means no limit.
+	maxLaunchAttemptsPerNodeClaim int
+	initialized                   bool
 }
 
 func New(ctx context.Context, client client.Client, itp instancetype.Provider, imgp image.Provider,
@@ -71,6 +73,7 @@ func New(ctx context.Context, client client.Client, itp instancetype.Provider, i
 	cp capacityreservation.Provider, bsp blockstorage.Provider, npn npn.Provider,
 	instanceTypeStore *nodeoverlay.InstanceTypeStore,
 	repairPolicies []cloudprovider.RepairPolicy, enableServiceLimitFallback bool,
+	maxLaunchAttemptsPerNodeClaim int,
 	startAsync <-chan struct{}) (*CloudProvider, error) {
 	c := &CloudProvider{
 		kubeClient:                  client,
@@ -85,6 +88,8 @@ func New(ctx context.Context, client client.Client, itp instancetype.Provider, i
 		blockStorageProvider:        bsp,
 		npnProvider:                 npn,
 		enableServiceLimitFallback:  enableServiceLimitFallback,
+
+		maxLaunchAttemptsPerNodeClaim: maxLaunchAttemptsPerNodeClaim,
 	}
 
 	if len(repairPolicies) > 0 {
@@ -192,6 +197,8 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *corev1.NodeClaim)
 	// InsufficientCapacityError (which triggers NodeClaim deletion + reschedule) once all
 	// instance types are consumed.
 	var skipErr error
+	launchState := placement.NewLaunchState(c.maxLaunchAttemptsPerNodeClaim, instance.IsNoCapacityError,
+		func(it *instancetype.OciInstanceType) string { return instance.LaunchCapacityType(nodeClaim, it) })
 
 	// try launch until all instance types are consumed.
 	for _, instanceType := range instanceTypes {
@@ -203,13 +210,17 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *corev1.NodeClaim)
 			continue
 		}
 
-		err = c.placementProvider.PlaceInstance(ctx, nodeClaim, nodeClass, instanceType,
+		err = c.placementProvider.PlaceInstance(ctx, nodeClaim, nodeClass, instanceType, launchState,
 			func(proposal *placement.Proposal) error {
 				// in func directly access point to instance to break the cycle dep
 				// between placement & instance providers.
 				i, launchErr := c.instanceProvider.LaunchInstance(ctx, nodeClaim, nodeClass,
 					instanceType, imageResolveResult, networkResolveResult, kmsKeyResolveResult, proposal)
 				if launchErr != nil {
+					// PlaceInstance only returns its last error, so note a capacity exhaustion here.
+					if instance.IsSkippableLaunchError(launchErr, c.enableServiceLimitFallback) {
+						skipErr = launchErr
+					}
 					return launchErr
 				}
 
@@ -217,13 +228,29 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *corev1.NodeClaim)
 				return nil
 			})
 
+		// Nothing was launched: a smaller size of the shape already found no capacity wherever this
+		// one could go. That failure is in skipErr.
+		if errors.Is(err, placement.ErrNoProposalLeft) {
+			lg.V(1).Info("skipping instance type", "instanceType", instanceType.Name, "reason", err.Error())
+			continue
+		}
+
 		if err != nil {
 			lg.Error(err, "cannot launch instance")
 			// TODO in capacity reservation case, what error will we get if there is no capacity?
 			// Host-capacity shortage is always skippable. Service-limit/compartment-quota
 			// failures are skippable only when the service-limit fallback gate is enabled.
-			if instance.IsSkippableLaunchError(err, c.enableServiceLimitFallback) {
+			skippable := instance.IsSkippableLaunchError(err, c.enableServiceLimitFallback)
+			if skippable {
 				skipErr = err
+			}
+			// At the limit, a capacity exhaustion seen on any attempt is reported as such, so that
+			// core replaces the NodeClaim. Other failures are reported as they are.
+			if launchState.Exhausted() && skipErr != nil {
+				lg.Info("launch attempt limit reached", "limit", c.maxLaunchAttemptsPerNodeClaim)
+				break
+			}
+			if skippable {
 				continue
 			}
 			return nil, cloudprovider.NewCreateError(fmt.Errorf("launch instance failure, %w", err),
@@ -242,6 +269,9 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *corev1.NodeClaim)
 		// offerings / capacity types / NodePools.
 		if skipErr != nil {
 			errMsg := "all instance types exhausted due to insufficient capacity"
+			if launchState.Exhausted() {
+				errMsg = "launch attempt limit reached due to insufficient capacity"
+			}
 			lg.Error(skipErr, errMsg)
 			return nil, cloudprovider.NewInsufficientCapacityError(fmt.Errorf("%s, %w", errMsg, skipErr))
 		}

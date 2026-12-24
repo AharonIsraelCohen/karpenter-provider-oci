@@ -100,6 +100,7 @@ func newRepairTestCloudProvider(
 		repairCtx, kubeClient, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 		policies,
 		false,
+		0,
 		make(chan struct{}))
 	require.NoError(t, err)
 	return provider
@@ -371,7 +372,7 @@ var _ = Describe("CloudProvider Integration Tests", func() {
 			cpgProvider))
 		cloudProvider = lo.Must(New(ctx, k8sClient, instancetypeProvider, imageProvider,
 			networkProvider, kmsProvider, instanceProvider, placementProvider,
-			crProvider, bsProvider, npnProvider, nodeoverlay.NewInstanceTypeStore(), nil, false, fakes.NewDummyChannel()))
+			crProvider, bsProvider, npnProvider, nodeoverlay.NewInstanceTypeStore(), nil, false, 0, fakes.NewDummyChannel()))
 	})
 
 	It("should create nodeclaim with nodeclass hash", func() {
@@ -1364,6 +1365,8 @@ type unitTestCloudProviderOptions struct {
 	npnProvider                 npn.Provider
 	repairPolicies              []cloudprovider.RepairPolicy
 	enableServiceLimitFallback  bool
+
+	maxLaunchAttemptsPerNodeClaim int
 }
 
 func newUnitTestCloudProvider(opts unitTestCloudProviderOptions) *CloudProvider {
@@ -1392,6 +1395,8 @@ func newUnitTestCloudProvider(opts unitTestCloudProviderOptions) *CloudProvider 
 		npnProvider:                 &FakeNpnProvider{},
 		repairPolicies:              opts.repairPolicies,
 		enableServiceLimitFallback:  opts.enableServiceLimitFallback,
+
+		maxLaunchAttemptsPerNodeClaim: opts.maxLaunchAttemptsPerNodeClaim,
 	}
 
 	if opts.imageProvider != nil {

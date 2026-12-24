@@ -359,9 +359,15 @@ func (p *DefaultProvider) markUnavailableOffering(ctx context.Context,
 		compartment = p.GetInstanceCompartment(nodeClass)
 	}
 
+	zone := utils.AdToZoneLabelValue(placementProposal.Ad)
 	p.unavailableOfferings.MarkUnavailable(ctx, instanceType.Shape,
-		instanceType.Ocpu, instanceType.MemoryInGbs,
-		utils.AdToZoneLabelValue(placementProposal.Ad), capacityType, compartment)
+		instanceType.Ocpu, instanceType.MemoryInGbs, zone, capacityType, compartment)
+	// Service limits and quotas depend on what is already in use, so only a host capacity shortage
+	// says anything about larger sizes.
+	if IsNoCapacityError(err) {
+		p.unavailableOfferings.MarkHostCapacityFloor(ctx, instanceType.Shape,
+			instanceType.Ocpu, instanceType.MemoryInGbs, zone, capacityType)
+	}
 }
 
 func (p *DefaultProvider) instanceInProvisioningOrPlacementTimeOut(ctx context.Context,
@@ -779,31 +785,48 @@ func BuildLaunchOptions(slo *v1beta1.LaunchOptions) *ocicore.LaunchOptions {
 
 func decideCapacityType(ctx context.Context, nodeClaim *corev1.NodeClaim,
 	instanceType *instancetype.OciInstanceType) string {
-	requirements := scheduling.NewNodeSelectorRequirementsWithMinValues(nodeClaim.Spec.Requirements...)
-	// Preemptible capacity does not support bare metal instances, burstable instances
-	// https://docs.oracle.com/en-us/iaas/Content/Compute/Concepts/preemptible.htm
-	if requirements.Get(corev1.CapacityTypeLabelKey).Has(corev1.CapacityTypeSpot) &&
-		!instancetype.IsBurstableShape(instanceType) {
-		requirements[corev1.CapacityTypeLabelKey] = scheduling.NewRequirement(corev1.CapacityTypeLabelKey,
-			v1.NodeSelectorOpIn, corev1.CapacityTypeSpot)
-		offeringsChecked := 0
-		for _, offering := range instanceType.Offerings.Available() {
-			err := requirements.Compatible(offering.Requirements, scheduling.AllowUndefinedWellKnownLabels)
-			offeringsChecked++
-			if err == nil {
-				log.FromContext(ctx).Info("capacity type decision",
-					"operation", "decide_capacity_type", "outcome", "spot",
-					"reason", "compatible_offering_found")
-				return corev1.CapacityTypeSpot
-			}
-		}
+	capacityType, spotAllowed, offeringsChecked := evaluateCapacityType(nodeClaim, instanceType)
+	switch {
+	case capacityType == corev1.CapacityTypeSpot:
+		log.FromContext(ctx).Info("capacity type decision",
+			"operation", "decide_capacity_type", "outcome", "spot",
+			"reason", "compatible_offering_found")
+	case spotAllowed:
 		log.FromContext(ctx).Info("capacity type decision",
 			"operation", "decide_capacity_type", "outcome", "on_demand",
 			"reason", "no_compatible_spot",
 			"offerings_checked", offeringsChecked,
 			"burstable", instancetype.IsBurstableShape(instanceType))
 	}
-	return corev1.CapacityTypeOnDemand
+	return capacityType
+}
+
+// LaunchCapacityType returns the capacity type which LaunchInstance uses for the instance type,
+// spot or on-demand.
+func LaunchCapacityType(nodeClaim *corev1.NodeClaim, instanceType *instancetype.OciInstanceType) string {
+	capacityType, _, _ := evaluateCapacityType(nodeClaim, instanceType)
+	return capacityType
+}
+
+func evaluateCapacityType(nodeClaim *corev1.NodeClaim,
+	instanceType *instancetype.OciInstanceType) (capacityType string, spotAllowed bool, offeringsChecked int) {
+	requirements := scheduling.NewNodeSelectorRequirementsWithMinValues(nodeClaim.Spec.Requirements...)
+	// Preemptible capacity does not support bare metal instances, burstable instances
+	// https://docs.oracle.com/en-us/iaas/Content/Compute/Concepts/preemptible.htm
+	if requirements.Get(corev1.CapacityTypeLabelKey).Has(corev1.CapacityTypeSpot) &&
+		!instancetype.IsBurstableShape(instanceType) {
+		spotAllowed = true
+		requirements[corev1.CapacityTypeLabelKey] = scheduling.NewRequirement(corev1.CapacityTypeLabelKey,
+			v1.NodeSelectorOpIn, corev1.CapacityTypeSpot)
+		for _, offering := range instanceType.Offerings.Available() {
+			err := requirements.Compatible(offering.Requirements, scheduling.AllowUndefinedWellKnownLabels)
+			offeringsChecked++
+			if err == nil {
+				return corev1.CapacityTypeSpot, spotAllowed, offeringsChecked
+			}
+		}
+	}
+	return corev1.CapacityTypeOnDemand, spotAllowed, offeringsChecked
 }
 
 func getCapacityTypeFromInstance(instance *ocicore.Instance) string {

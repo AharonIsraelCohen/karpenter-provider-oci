@@ -1786,7 +1786,8 @@ func TestFinalizeRequirements_OperatorMatrixAndLabels(t *testing.T) {
 			nil,   // MemoryInGbs
 			nil,   // BaselineOcpuUtilization
 			*tt.shape.Shape,
-			"", // PlatformType
+			"",    // PlatformType
+			false, // awaitingClusterVersion
 		}
 		p.finalizeRequirements(it, sa)
 		for key, op := range tt.expect {
@@ -3310,4 +3311,65 @@ func evictionTestNodeClass(hard, soft map[string]string) *ociv1beta1.OCINodeClas
 			KubeletConfig: &ociv1beta1.KubeletConfiguration{EvictionHard: hard, EvictionSoft: soft},
 		},
 	}
+}
+
+func TestFinalizeRequirements_InstanceSizeLabels(t *testing.T) {
+	flexShape := &ocicore.Shape{
+		Shape:                lo.ToPtr("VM.Standard.E4.Flex"),
+		ProcessorDescription: lo.ToPtr("AMD EPYC 7J13"),
+		IsFlexible:           lo.ToPtr(true),
+		OcpuOptions:          &ocicore.ShapeOcpuOptions{Min: lo.ToPtr(float32(1)), Max: lo.ToPtr(float32(64))},
+		MemoryOptions: &ocicore.ShapeMemoryOptions{
+			MinInGBs: lo.ToPtr(float32(1)), MaxInGBs: lo.ToPtr(float32(1024)),
+			DefaultPerOcpuInGBs: lo.ToPtr(float32(16)),
+		},
+		PlatformConfigOptions: &ocicore.ShapePlatformConfigOptions{
+			Type: ocicore.ShapePlatformConfigOptionsTypeAmdVm,
+			SymmetricMultiThreadingOptions: &ocicore.ShapeSymmetricMultiThreadingEnabledPlatformOptions{
+				AllowedValues: []bool{true, false}, IsDefaultEnabled: lo.ToPtr(true),
+			},
+		},
+	}
+	fixedShape := &ocicore.Shape{
+		Shape:       lo.ToPtr("VM.Standard.E3.8"),
+		IsFlexible:  lo.ToPtr(false),
+		Ocpus:       lo.ToPtr(float32(8)),
+		MemoryInGBs: lo.ToPtr(float32(128)),
+	}
+	p := &DefaultProvider{shapeToPrice: map[string]*ShapePriceInfo{}, k8sVersion: semver.New("1.31.0")}
+
+	labelsFor := func(t *testing.T, shape *ocicore.Shape, nodeClass *ociv1beta1.OCINodeClass) []string {
+		t.Helper()
+		its, err := p.makeInstanceTypes(context.Background(),
+			&ShapeAndAd{Shape: shape, Ads: []string{"tenancy:PHX-AD-1"}}, nodeClass, nil)
+		assert.NoError(t, err)
+		return lo.Map(its, func(it *OciInstanceType, _ int) string {
+			return it.Requirements.Get(ociv1beta1.OciInstanceCPU).Any() + "/" +
+				it.Requirements.Get(ociv1beta1.OciInstanceMemory).Any()
+		})
+	}
+	nodeClass := func(ocpus float32, platform *ociv1beta1.PlatformConfig) *ociv1beta1.OCINodeClass {
+		return &ociv1beta1.OCINodeClass{Spec: ociv1beta1.OCINodeClassSpec{
+			NetworkConfig: &ociv1beta1.NetworkConfig{},
+			VolumeConfig:  &ociv1beta1.VolumeConfig{BootVolumeConfig: &ociv1beta1.BootVolumeConfig{}},
+			ShapeConfigs: []*ociv1beta1.ShapeConfig{
+				{Ocpus: lo.ToPtr(ocpus), MemoryInGbs: lo.ToPtr(float32(32))},
+			},
+			PlatformConfig: platform,
+		}}
+	}
+
+	t.Run("flexible shape uses vCPUs and declared memory in MiB", func(t *testing.T) {
+		assert.Equal(t, []string{"8/32768"}, labelsFor(t, flexShape, nodeClass(4, nil)))
+	})
+	t.Run("fixed shape", func(t *testing.T) {
+		assert.Equal(t, []string{"16/131072"}, labelsFor(t, fixedShape, nodeClass(4, nil)))
+	})
+	t.Run("disabled SMT halves the vCPU label", func(t *testing.T) {
+		platform := &ociv1beta1.PlatformConfig{SymmetricMultiThreadingEnabled: lo.ToPtr(false)}
+		assert.Equal(t, []string{"4/32768"}, labelsFor(t, flexShape, nodeClass(4, platform)))
+	})
+	t.Run("fractional vCPUs round down", func(t *testing.T) {
+		assert.Equal(t, []string{"3/32768"}, labelsFor(t, flexShape, nodeClass(1.75, nil)))
+	})
 }

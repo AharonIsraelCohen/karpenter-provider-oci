@@ -86,6 +86,7 @@ A Helm chart for Karpenter provider OCI
 | settings.instanceTypeMetaConfigMapName | string | `"oci-instance-type-meta"` | ConfigMap that stores oci-compute price and shape information |
 | settings.ipFamilies | list | `["IPv4"]` | by default only IPv4, add IPv6 in needed |
 | settings.legacyNodeRepair | bool | `true` | Use the legacy node repair controller. Must remain true; node repair is enabled separately with featureGates.nodeRepair. |
+| settings.maxLaunchAttemptsPerNodeClaim | int | `5` | The number of failed launch calls after which Karpenter stops one attempt to launch a NodeClaim. When the failures were capacity shortages, the NodeClaim is deleted and the pending pods are scheduled again; otherwise the retry starts a new count. Set to 0 for no limit. |
 | settings.ociVcnIpNative | bool | `false` | set this to true for a cluster run with OciVcnIpNative |
 | settings.preBakedImageCompartmentId | string | `"ocid1.compartment.oc1..aaaaaaaab4u67dhgtj5gpdpp3z42xqqsdnufxkatoild46u3hb67vzojfmzq"` | Compartment OCID under which OKE pre-baked images are published |
 | settings.rateLimiter.burstRead | int | `0` | Read burst for the OCI client-side rate limiter. 0 uses the built-in default. |

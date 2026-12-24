@@ -25,6 +25,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="((has(self.capacityReservationConfigs) && self.capacityReservationConfigs.size() > 0 ? 1 : 0) + (has(self.clusterPlacementGroupConfigs) && self.clusterPlacementGroupConfigs.size() > 0 ? 1 : 0) + (has(self.computeClusterConfig) && self.computeClusterConfig != null ? 1 : 0)) <= 1",message="At most one of capacityReservationConfigs, clusterPlacementGroupConfigs, or computeClusterConfig may be set"
 // +kubebuilder:validation:XValidation:rule="has(self.computeClusterConfig) == has(oldSelf.computeClusterConfig) && (!has(self.computeClusterConfig) || self.computeClusterConfig == oldSelf.computeClusterConfig)",message="computeClusterConfig is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="has(self.nodeCompartmentId) == has(oldSelf.nodeCompartmentId) && (!has(self.nodeCompartmentId) || self.nodeCompartmentId == oldSelf.nodeCompartmentId)",message="nodeCompartmentId is immutable after creation"
+// +kubebuilder:validation:XValidation:rule="!has(self.flexSizes) || !has(self.shapeConfigs) || self.shapeConfigs.size() == 0",message="At most one of shapeConfigs or flexSizes may be set"
 type OCINodeClassSpec struct {
 	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
 	// Important: Run "make" to regenerate code after modifying this file
@@ -36,6 +37,13 @@ type OCINodeClassSpec struct {
 	// allocatable resources.
 	// +optional
 	ShapeConfigs []*ShapeConfig `json:"shapeConfigs,omitempty"`
+
+	// FlexSizes generates the sizes of flexible shapes, either from a built-in list or from lists of
+	// vCPU counts and memory ratios, so that Karpenter can pick the size which fits the pods.
+	// It cannot be combined with shapeConfigs and, when set, replaces the global shape configs.
+	// Sizes are only offered on Kubernetes 1.31 or later.
+	// +optional
+	FlexSizes *FlexSizes `json:"flexSizes,omitempty"`
 
 	// PlatformConfig configures Shielded Instances, confidential computing, and BIOS settings.
 	// Changes apply through node replacement.
@@ -109,6 +117,39 @@ type OCINodeClassSpec struct {
 	// this provider but ignored by the OCI control plane.
 	// +optional
 	AgentPlugins []string `json:"agentPlugins,omitempty"`
+}
+
+// FlexSizesMode selects a predefined list of flexible shape sizes.
+// +kubebuilder:validation:Enum=Auto
+type FlexSizesMode string
+
+// FlexSizesModeAuto offers the built-in list of sizes.
+const FlexSizesModeAuto FlexSizesMode = "Auto"
+
+// FlexSizes describes the sizes to generate for flexible shapes. Either mode, or both vcpus and
+// memoryPerVcpuGbs, must be set. A size which a shape cannot run is skipped for that shape.
+// +kubebuilder:validation:XValidation:rule="has(self.mode) ? (!has(self.vcpus) && !has(self.memoryPerVcpuGbs)) : (has(self.vcpus) && has(self.memoryPerVcpuGbs))",message="must specify either mode, or both vcpus and memoryPerVcpuGbs"
+// +kubebuilder:validation:XValidation:rule="!has(self.vcpus) || !has(self.memoryPerVcpuGbs) || self.vcpus.size() * self.memoryPerVcpuGbs.size() <= 64",message="vcpus and memoryPerVcpuGbs may produce at most 64 sizes"
+type FlexSizes struct {
+	// Mode "Auto" offers 2, 4, 8, 16, 32, 48 and 64 vCPUs, each with 2, 4 and 8 GB of memory per vCPU.
+	// +optional
+	Mode *FlexSizesMode `json:"mode,omitempty"`
+
+	// VCPUs lists the vCPU counts to offer. An x86 OCPU is two vCPUs, an Ampere A1 OCPU is one.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:Minimum=1
+	VCPUs []int32 `json:"vcpus,omitempty"`
+
+	// MemoryPerVcpuGbs lists the amounts of memory, in GB per vCPU, to offer for each vCPU count.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:Minimum=1
+	MemoryPerVcpuGbs []int32 `json:"memoryPerVcpuGbs,omitempty"`
 }
 
 type VolumeType string

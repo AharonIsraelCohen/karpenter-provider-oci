@@ -176,6 +176,19 @@ var _ = Describe("Test Operator Options", func() {
 			},
 			{
 				&Options{
+					ClusterCompartmentId:          "testClusterCompartmentId",
+					VcnCompartmentId:              "testVcnCompartmentId",
+					PreBakedImageCompartmentId:    "testPreBakedImageCompartmentId",
+					ApiserverEndpoint:             "1.0.10.1",
+					ShapeMetaRefreshIntervalHours: 1,
+					InstanceLaunchTimeoutVMMins:   1,
+					InstanceLaunchTimeoutBMMins:   1,
+					MaxLaunchAttemptsPerNodeClaim: -1,
+				},
+				"max-launch-attempts-per-nodeclaim must be zero (no limit) or a positive integer",
+			},
+			{
+				&Options{
 					GlobalShapeConfigs: []ociv1beta1.ShapeConfig{{}},
 				},
 				"global-shape-configs[0] ocpus must be >= 1",
@@ -258,6 +271,7 @@ var _ = Describe("Test Operator Options", func() {
 			"instance-operation-poll-interval-seconds",
 			"instance-launch-timeout-failover",
 			"unavailable-offerings-ttl-seconds",
+			"max-launch-attempts-per-nodeclaim",
 			"disable-rate-limiter",
 			"rate-limit-qps-read",
 			"rate-limit-burst-read",
@@ -271,6 +285,14 @@ var _ = Describe("Test Operator Options", func() {
 		for _, expectedFlagName := range expectedFlagNames {
 			Expect(testflagSet.Lookup(expectedFlagName)).NotTo(BeNil())
 		}
+	})
+
+	It("should limit launch attempts to 5 by default", func() {
+		o := &Options{IpFamiliesFlag: new(network.IpFamilyValue)}
+		fs := &options.FlagSet{FlagSet: flag.NewFlagSet("testFlagSet", flag.ContinueOnError)}
+		o.AddFlags(fs)
+
+		Expect(o.MaxLaunchAttemptsPerNodeClaim).To(Equal(5))
 	})
 
 	It("should parse options properly", func() {
@@ -310,6 +332,8 @@ var _ = Describe("Test Operator Options", func() {
 			"--unavailable-offerings-ttl-seconds",
 			"90",
 			"--enable-unavailable-offerings-on-service-limit-exceeded",
+			"--max-launch-attempts-per-nodeclaim",
+			"7",
 			"--disable-rate-limiter",
 			"--rate-limit-qps-read",
 			"21",
@@ -355,6 +379,7 @@ var _ = Describe("Test Operator Options", func() {
 		Expect(o.InstanceLaunchTimeOutFailOver).To(BeTrue())
 		Expect(o.UnavailableOfferingsTTLSeconds).To(Equal(90))
 		Expect(o.EnableUnavailableOfferingsOnServiceLimitExceeded).To(BeTrue())
+		Expect(o.MaxLaunchAttemptsPerNodeClaim).To(Equal(7))
 		Expect(o.DisableRateLimiter).To(BeTrue())
 		Expect(o.RateLimitQPSRead).To(Equal(float64(21)))
 		Expect(o.RateLimitBurstRead).To(Equal(6))

@@ -74,6 +74,21 @@ For all the chart values, see [Helm Chart Reference](../reference/helm-chart.md)
 
 ## Upgrade KPO Helm Chart
 
+Helm does not update CustomResourceDefinitions on upgrade. When a release changes them, apply the CRDs of the new chart before upgrading:
+
+```shell
+helm repo update karpenter-provider-oci
+
+helm show crds karpenter-provider-oci/karpenter --version <chart-version> |
+  kubectl apply --server-side --force-conflicts -f -
+```
+
+Do not set `spec.flexSizes` on an `OCINodeClass` before both the CRDs and the controller are upgraded. A controller which does not know the field ignores it, so a node class with only `flexSizes` offers no flexible shapes.
+
+Nodes launched before the upgrade do not carry the `oci.oraclecloud.com/instance-cpu` and `oci.oraclecloud.com/instance-memory` labels. Adding a `Gt` or `Lt` requirement on them to an existing `NodePool` marks those nodes as drifted, and Karpenter replaces them within the pool's disruption budget.
+
+To go back to a release without `spec.flexSizes`, first move every node class back to `spec.shapeConfigs`, then roll back the controller, and only then apply the older CRDs, which remove the field.
+
 ```shell
 helm repo update karpenter-provider-oci
 

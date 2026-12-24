@@ -1521,11 +1521,15 @@ func TestProvider_LaunchInstance_MarksUnavailableOnSkippableError(t *testing.T) 
 				unavailable.IsUnavailable(shape, ocpu, memory, zone, corev1.CapacityTypeOnDemand, ""),
 				"unexpected unavailable-offering cache entry")
 
-			// A different CPU/memory configuration of the same shape/zone/capacity-type must remain
-			// available, since only the failed config was observed to be out of capacity.
+			// A smaller configuration of the same shape/zone/capacity-type must remain available.
 			assert.False(t,
+				unavailable.IsUnavailable(shape, lo.ToPtr(float32(1)), memory, zone, corev1.CapacityTypeOnDemand, ""),
+				"a smaller flex config must not be suppressed by the failed config")
+
+			// A larger one is suppressed only by a host capacity shortage, which it is expected to share.
+			assert.Equal(t, tc.enableCacheEntry,
 				unavailable.IsUnavailable(shape, lo.ToPtr(float32(4)), memory, zone, corev1.CapacityTypeOnDemand, ""),
-				"a different flex config must not be suppressed by the failed config")
+				"unexpected host capacity floor")
 		})
 	}
 }

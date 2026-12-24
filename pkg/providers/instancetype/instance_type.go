@@ -33,6 +33,10 @@ type OciInstanceType struct {
 	BaselineOcpuUtilization *ociv1beta1.BaselineOcpuUtilization
 	Shape                   string
 	PlatformType            ocicore.ShapePlatformConfigOptionsTypeEnum
+
+	// awaitingClusterVersion marks a generated size listed before the cluster version was read.
+	// None of its offerings is available.
+	awaitingClusterVersion bool
 }
 
 func (it *OciInstanceType) CopyAndUpdateOfferings(newOfferings cloudprovider.Offerings) *OciInstanceType {
