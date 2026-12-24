@@ -278,6 +278,11 @@ settings:
   # -- When true, OCI LimitExceeded and QuotaExceeded failures mark the offering unavailable. Disabled by default.
   enableUnavailableOfferingsOnServiceLimitExceeded: false
 
+  # -- The number of failed launch calls after which Karpenter stops one attempt to launch a
+  # NodeClaim. When the failures were capacity shortages, the NodeClaim is deleted and the pending
+  # pods are scheduled again; otherwise the retry starts a new count. Set to 0 for no limit.
+  maxLaunchAttemptsPerNodeClaim: 5
+
   # -- How long, in hours, memory capacity measured on a registered node is reused when modelling
   # later launches of the same instance type and image. Karpenter has to size a node before it
   # exists, so it starts from an estimate; once a node of that kind has registered, its real

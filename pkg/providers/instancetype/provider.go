@@ -67,6 +67,9 @@ type Provider interface {
 // refresh every day - compute shapes doesn't change often.
 var refreshInterval = time.Hour * 24
 
+// versionRetryInterval is the wait between reads of the cluster version until one succeeds.
+var versionRetryInterval = time.Second * 30
+
 type DefaultProvider struct {
 	region                        string
 	identityProvider              identity.Provider
@@ -143,13 +146,13 @@ func New(ctx context.Context,
 	// Refresh pricing and preemptible shape metadata
 	go utils.RefreshAtInterval(ctx, true, startAsync, metaRefreshInterval, p.reloadConfigFile)()
 	// Refresh cluster version
-	go utils.RefreshAtInterval(ctx, true, startAsync, refreshInterval, p.refreshClusterVersion)()
+	go p.watchClusterVersion(ctx, startAsync)
 
 	return p, nil
 }
 
 // listInstanceTypesForFlexShape generates all instance type permutations for a flexible shape
-// based on nodeClass.Spec.ShapeConfigs (or global shape configs if nil).
+// based on nodeClass.Spec.ShapeConfigs, else nodeClass.Spec.FlexSizes, else the global shape configs.
 // Each returned OciInstanceType represents a unique (ocpus, memory, baseline) combinatorial config.
 // Naming convention: ShapeName.<X>o.<Y>g.<Z>b where X is ocpu Y is MemoryInGB and Z is baseline cpu usage
 func (p *DefaultProvider) listInstanceTypesForFlexShape(ctx context.Context, shape *ocicore.Shape,
@@ -164,6 +167,8 @@ func (p *DefaultProvider) listInstanceTypesForFlexShape(ctx context.Context, sha
 	var shapeConfigs []*ociv1beta1.ShapeConfig
 	if len(nodeClass.Spec.ShapeConfigs) > 0 {
 		shapeConfigs = nodeClass.Spec.ShapeConfigs
+	} else if nodeClass.Spec.FlexSizes != nil {
+		shapeConfigs = p.flexSizeShapeConfigs(ctx, shape, nodeClass.Spec.FlexSizes)
 	} else if len(p.GlobalShapeConfigs) > 0 {
 		log.FromContext(ctx).V(1).Info("using global shape config",
 			"operation", "list_flex_shape",
@@ -177,7 +182,9 @@ func (p *DefaultProvider) listInstanceTypesForFlexShape(ctx context.Context, sha
 		return results
 	}
 
-	if len(shapeConfigs) > 1 {
+	// Generated sizes apply their own version rule in flexSizeShapeConfigs.
+	generated := len(nodeClass.Spec.ShapeConfigs) == 0 && nodeClass.Spec.FlexSizes != nil
+	if !generated && len(shapeConfigs) > 1 {
 		// On Kubernetes versions < 1.31, limit to a single ShapeConfig as flex shape support isn't there in CCM
 		if p.k8sVersion == nil {
 			log.FromContext(ctx).V(1).Info("multiple shapeConfigs only supported on Kubernetes v1.31+; using first entry",
@@ -270,6 +277,7 @@ func (p *DefaultProvider) listInstanceTypesForFlexShape(ctx context.Context, sha
 		it.MemoryInGbs = &memory
 		it.BaselineOcpuUtilization = &cpuBaseline
 		it.SupportShapeConfig = true // By definition, if this block runs
+		it.awaitingClusterVersion = generated && p.k8sVersion == nil
 
 		results = append(results, it)
 	}
@@ -924,7 +932,8 @@ func (p *DefaultProvider) setOfferings(ctx context.Context, it *OciInstanceType,
 			lo.FromPtr(platformOptions.MemoryEncryptionOptions).IsDefaultEnabled))
 	}
 	for _, offering := range it.Offerings {
-		if !evaluation.compatible || (encrypted && offering.CapacityType() != corev1.CapacityTypeOnDemand) {
+		if !evaluation.compatible || it.awaitingClusterVersion ||
+			(encrypted && offering.CapacityType() != corev1.CapacityTypeOnDemand) {
 			offering.Available = false
 		}
 	}
@@ -973,6 +982,20 @@ func CheckTaintsAndPrintWarnings(ctx context.Context, nodeClaim *corev1.NodeClai
 	}
 }
 
+// watchClusterVersion reads the cluster version, retrying at a short interval until a read first
+// succeeds, and then refreshes it at the normal interval.
+func (p *DefaultProvider) watchClusterVersion(ctx context.Context, startAsync <-chan struct{}) {
+	// A failed read is logged by refreshClusterVersion.
+	for p.refreshClusterVersion(ctx) != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(versionRetryInterval):
+		}
+	}
+	utils.RefreshAtInterval(ctx, false, startAsync, refreshInterval, p.refreshClusterVersion)()
+}
+
 func (p *DefaultProvider) refreshClusterVersion(ctx context.Context) error {
 	lg := log.FromContext(ctx)
 	start := time.Now()
@@ -985,7 +1008,9 @@ func (p *DefaultProvider) refreshClusterVersion(ctx context.Context) error {
 			"duration_ms", time.Since(start).Milliseconds())
 		return err
 	}
+	p.lock.Lock()
 	p.k8sVersion = k8sVersion
+	p.lock.Unlock()
 	lg.Info("refresh cluster version done",
 		"operation", "refresh_cluster_version", "outcome", "success",
 		"version", k8sVersion.String(),
@@ -1148,7 +1173,30 @@ func (p *DefaultProvider) finalizeRequirements(instanceType *OciInstanceType,
 			scheduling.NewRequirement(ociv1beta1.OciInstanceCPUManufacturer, v1.NodeSelectorOpDoesNotExist))
 	}
 
+	// Every instance type must carry these two. A requirement with Gt or Lt is only evaluated against
+	// instance types that define the key, so an instance type without it would pass any bound.
+	requirements = append(requirements,
+		scheduling.NewRequirement(ociv1beta1.OciInstanceCPU, v1.NodeSelectorOpIn, cpuLabelValue(instanceType)),
+		scheduling.NewRequirement(ociv1beta1.OciInstanceMemory, v1.NodeSelectorOpIn,
+			memoryLabelValue(instanceType, sa.Shape)))
+
 	instanceType.Requirements = scheduling.NewRequirements(requirements...)
+}
+
+// cpuLabelValue is the modelled vCPU capacity, so it reflects platform settings such as disabled SMT.
+// It is rounded down to a whole number because Gt and Lt only compare integers.
+func cpuLabelValue(it *OciInstanceType) string {
+	return strconv.FormatInt(it.Capacity.Cpu().MilliValue()/1000, 10)
+}
+
+// memoryLabelValue is the declared memory in MiB. It is deliberately not the capacity figure, which
+// is reduced by the VM memory overhead and may be replaced by a measurement from a real node.
+func memoryLabelValue(it *OciInstanceType, shape *ocicore.Shape) string {
+	gbs := it.MemoryInGbs
+	if gbs == nil {
+		gbs = shape.MemoryInGBs
+	}
+	return strconv.FormatInt(int64(float64(lo.FromPtr(gbs))*1024), 10)
 }
 
 func (p *DefaultProvider) refreshShapes(ctx context.Context) error {

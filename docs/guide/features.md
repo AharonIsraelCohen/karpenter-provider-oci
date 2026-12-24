@@ -12,6 +12,7 @@
 - Supports a wide range of OCI cloud-specific features through `OCINodeClass`, including:
     - Generic support of OCI compute VM and BM shapes and corresponding special scheduling labels
     - Multiple shape configs based on a flexible shape
+    - [Generated flexible shape sizes](ocinodeclass.md#generated-flexible-shape-sizes), with `NodePool` requirements on CPU and memory
     - Burstable instances
     - Preemptible instances
     - OKE prebaked images (Oracle Linux and Ubuntu)

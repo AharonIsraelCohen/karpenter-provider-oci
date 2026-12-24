@@ -101,7 +101,7 @@ func TestProvider_PlaceInstance_Success(t *testing.T) {
 		return nil
 	}
 
-	err := provider.PlaceInstance(ctx, claim, nodeClass, instanceType, placeFunc)
+	err := provider.PlaceInstance(ctx, claim, nodeClass, instanceType, nil, placeFunc)
 
 	assert.NoError(t, err)
 	assert.True(t, placeFuncCalled)
@@ -137,7 +137,7 @@ func TestProvider_PlaceInstance_RetryThenSuccess(t *testing.T) {
 		return nil
 	}
 
-	err := provider.PlaceInstance(ctx, claim, nodeClass, instanceType, placeFunc)
+	err := provider.PlaceInstance(ctx, claim, nodeClass, instanceType, nil, placeFunc)
 
 	assert.NoError(t, err)
 	assert.Equal(t, 2, callCount)
@@ -167,7 +167,7 @@ func TestProvider_PlaceInstance_NoEligibleOfferings(t *testing.T) {
 		return nil
 	}
 
-	err := provider.PlaceInstance(ctx, claim, nodeClass, instanceType, placeFunc)
+	err := provider.PlaceInstance(ctx, claim, nodeClass, instanceType, nil, placeFunc)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no compatible offering")

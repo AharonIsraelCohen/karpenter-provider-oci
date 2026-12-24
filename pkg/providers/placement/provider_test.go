@@ -146,14 +146,15 @@ func TestProvider_PlaceInstance_PassesNodeClaimFaultDomainRequirement(t *testing
 	}
 
 	placeFuncCalled := false
-	err = provider.PlaceInstance(ctx, claim, &ociv1beta1.OCINodeClass{}, instanceType, func(proposal *Proposal) error {
-		placeFuncCalled = true
-		if assert.NotNil(t, proposal.Fd) {
-			assert.Equal(t, "FAULT-DOMAIN-2", *proposal.Fd)
-		}
-		assert.Equal(t, "PHX:ad-1", proposal.Ad)
-		return nil
-	})
+	err = provider.PlaceInstance(ctx, claim, &ociv1beta1.OCINodeClass{}, instanceType, nil,
+		func(proposal *Proposal) error {
+			placeFuncCalled = true
+			if assert.NotNil(t, proposal.Fd) {
+				assert.Equal(t, "FAULT-DOMAIN-2", *proposal.Fd)
+			}
+			assert.Equal(t, "PHX:ad-1", proposal.Ad)
+			return nil
+		})
 
 	assert.NoError(t, err)
 	assert.True(t, placeFuncCalled)

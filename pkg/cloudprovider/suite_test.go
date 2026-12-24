@@ -331,16 +331,16 @@ func (f *FakeKmsProvider) ResolveKmsKeyConfig(ctx context.Context,
 
 type FakePlacementProvider struct {
 	PlaceInstanceFn func(context.Context, *corev1.NodeClaim, *ocioraclecouldcomv1beta1.OCINodeClass,
-		*instancetype.OciInstanceType, func(*placement.Proposal) error) error
+		*instancetype.OciInstanceType, *placement.LaunchState, func(*placement.Proposal) error) error
 	InstanceFoundFn  func(string, *ocicore.Instance)
 	InstanceForgetFn func(string, string)
 }
 
 func (f *FakePlacementProvider) PlaceInstance(ctx context.Context, claim *corev1.NodeClaim,
 	nodeClass *ocioraclecouldcomv1beta1.OCINodeClass, instanceType *instancetype.OciInstanceType,
-	placeFunc func(*placement.Proposal) error) error {
+	launchState *placement.LaunchState, placeFunc func(*placement.Proposal) error) error {
 	if f.PlaceInstanceFn != nil {
-		return f.PlaceInstanceFn(ctx, claim, nodeClass, instanceType, placeFunc)
+		return f.PlaceInstanceFn(ctx, claim, nodeClass, instanceType, launchState, placeFunc)
 	}
 	return placeFunc(&placement.Proposal{})
 }

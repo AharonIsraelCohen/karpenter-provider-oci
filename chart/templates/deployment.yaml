@@ -184,6 +184,10 @@ spec:
             - name: UNAVAILABLE_OFFERINGS_TTL_SECONDS
               value: "{{ .Values.settings.unavailableOfferingsTTLSeconds }}"
             {{- end }}
+            {{- if not (kindIs "invalid" .Values.settings.maxLaunchAttemptsPerNodeClaim) }}
+            - name: MAX_LAUNCH_ATTEMPTS_PER_NODECLAIM
+              value: "{{ .Values.settings.maxLaunchAttemptsPerNodeClaim }}"
+            {{- end }}
             {{- if not (kindIs "invalid" .Values.settings.discoveredNodeCapacityTTLHours) }}
             - name: DISCOVERED_NODE_CAPACITY_TTL_HOURS
               value: "{{ .Values.settings.discoveredNodeCapacityTTLHours }}"

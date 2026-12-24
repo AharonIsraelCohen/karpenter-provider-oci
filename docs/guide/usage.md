@@ -64,6 +64,56 @@ spec:
         subnetId: <subnet-ocid>
 ```        
 
+## Let Karpenter choose the size of flexible shapes
+
+Instead of listing sizes, set `flexSizes` on the `OCINodeClass` and express the limits in the `NodePool`. This `NodePool` allows E4 and E5 nodes with more than 2 and fewer than 32 vCPUs:
+
+```yaml
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: my-nodepool
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: oci.oraclecloud.com
+        kind: OCINodeClass
+        name: my-ocinodeclass
+      requirements:
+        - key: oci.oraclecloud.com/instance-shape
+          operator: In
+          values:
+            - VM.Standard.E4.Flex
+            - VM.Standard.E5.Flex
+        - key: oci.oraclecloud.com/instance-cpu
+          operator: Gt
+          values: ["2"]
+        - key: oci.oraclecloud.com/instance-cpu
+          operator: Lt
+          values: ["32"]
+---
+apiVersion: oci.oraclecloud.com/v1beta1
+kind: OCINodeClass
+metadata:
+  name: my-ocinodeclass
+spec:
+  flexSizes:
+    mode: Auto
+  volumeConfig:
+    bootVolumeConfig:
+      imageConfig:
+        imageType: OKEImage
+        imageId: <oke-image-ocid>
+  networkConfig:
+    primaryVnicConfig:
+      subnetConfig:
+        subnetId: <subnet-ocid>
+```
+
+See [Generated flexible shape sizes](ocinodeclass.md#generated-flexible-shape-sizes) for the sizes and their limits.
+
 ## Ensure worker nodes using an OKE image are always updated to the latest image
 
 The sample OCINodeClass below specifies an image filter to select OKE images. The resolved image depends on the cluster's Kubernetes version and the available OKE images. When the cluster control plane is upgraded or new OKE images are released, the desired worker node image will also change—nodes launched with an outdated image will be considered as "Drifted". To minimize unexpected disruption during these events, it is recommended to configure an appropriate disruption budget in the Karpenter node pool, specifying reasons, disruption percentage, and schedule.

@@ -84,7 +84,8 @@ var _ = Describe("PlatformConfig Create and Lifecycle", func() {
 		cp = newUnitTestCloudProvider(unitTestCloudProviderOptions{
 			kubeClient: kubeClient, instanceTypeProvider: provider,
 			placementProvider: &FakePlacementProvider{PlaceInstanceFn: func(_ context.Context, _ *v1.NodeClaim,
-				_ *v1beta1.OCINodeClass, _ *instancetype.OciInstanceType, launch func(*placement.Proposal) error) error {
+				_ *v1beta1.OCINodeClass, _ *instancetype.OciInstanceType, _ *placement.LaunchState,
+				launch func(*placement.Proposal) error) error {
 				placementCalls++
 				return launch(&placement.Proposal{})
 			}},
@@ -126,7 +127,8 @@ var _ = Describe("PlatformConfig Create and Lifecycle", func() {
 			shape.PlatformConfigOptions.MemoryEncryptionOptions.IsDefaultEnabled = lo.ToPtr(true)
 		})
 		cp.placementProvider = &FakePlacementProvider{PlaceInstanceFn: func(_ context.Context, _ *v1.NodeClaim,
-			_ *v1beta1.OCINodeClass, it *instancetype.OciInstanceType, launch func(*placement.Proposal) error) error {
+			_ *v1beta1.OCINodeClass, it *instancetype.OciInstanceType, _ *placement.LaunchState,
+			launch func(*placement.Proposal) error) error {
 			placementCalls++
 			Expect(capacityTypes(it.Offerings)).To(ConsistOf(v1.CapacityTypeOnDemand))
 			return launch(&placement.Proposal{})
@@ -172,7 +174,8 @@ var _ = Describe("PlatformConfig Create and Lifecycle", func() {
 			}
 		}
 		cp.placementProvider = &FakePlacementProvider{PlaceInstanceFn: func(_ context.Context, _ *v1.NodeClaim,
-			_ *v1beta1.OCINodeClass, it *instancetype.OciInstanceType, launch func(*placement.Proposal) error) error {
+			_ *v1beta1.OCINodeClass, it *instancetype.OciInstanceType, _ *placement.LaunchState,
+			launch func(*placement.Proposal) error) error {
 			placementCalls++
 			Expect(it.Shape).To(Equal(shape))
 			Expect(it.PlatformType).To(Equal(platformType))
@@ -284,7 +287,8 @@ var _ = Describe("PlatformConfig Create and Lifecycle", func() {
 		claim.Spec.Requirements[0].Values = []string{v1.CapacityTypeSpot, v1.CapacityTypeOnDemand}
 		attempt := 0
 		cp.placementProvider = &FakePlacementProvider{PlaceInstanceFn: func(_ context.Context, _ *v1.NodeClaim,
-			nc *v1beta1.OCINodeClass, it *instancetype.OciInstanceType, launch func(*placement.Proposal) error) error {
+			nc *v1beta1.OCINodeClass, it *instancetype.OciInstanceType, _ *placement.LaunchState,
+			launch func(*placement.Proposal) error) error {
 			placementCalls++
 			Expect(nc).To(BeIdenticalTo(rebuilt))
 			Expect(it.PlatformType).To(Equal(typeSelectedDuringRebuild))

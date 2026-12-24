@@ -21,6 +21,8 @@ func init() {
 		OciFaultDomain,
 		OciInstanceShape,
 		OciInstanceCPUManufacturer,
+		OciInstanceCPU,
+		OciInstanceMemory,
 		ReservationIDLabel,
 		OciFlexShape,
 	)
@@ -36,9 +38,13 @@ var (
 	OciDenseIoShape            = Group + "/denseio-shape"
 	OciInstanceShape           = Group + "/instance-shape"
 	OciInstanceCPUManufacturer = Group + "/instance-cpu-manufacturer"
-	OciFlexShape               = Group + "/flex-shape"
-	OciFaultDomain             = Group + "/fault-domain"
-	ReservationIDLabel         = Group + "/capacity-reservation-id"
+	// OciInstanceCPU is the number of vCPUs of an instance type, in whole vCPUs.
+	OciInstanceCPU = Group + "/instance-cpu"
+	// OciInstanceMemory is the declared memory of an instance type, in MiB.
+	OciInstanceMemory  = Group + "/instance-memory"
+	OciFlexShape       = Group + "/flex-shape"
+	OciFaultDomain     = Group + "/fault-domain"
+	ReservationIDLabel = Group + "/capacity-reservation-id"
 )
 
 // We need to bump the OCINodeClassHashVersion when we make an update to the OCINodeClass CRD under these conditions:
